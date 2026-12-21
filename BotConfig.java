@@ -21,6 +21,10 @@ public class BotConfig {
     public boolean autoRepeat = false;
     public double npcRadius = 4.0;
 
+    /** Cel jazdy (meta) - w ta strone bot jedzie torem z lodu. */
+    public boolean hasTarget = false;
+    public double tgtX, tgtZ;
+
     public static BotConfig INSTANCE = load();
 
     public static BotConfig load() {
