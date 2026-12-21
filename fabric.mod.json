@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "iceboatbot",
+  "version": "${version}",
+  "name": "Ice Boat Bot",
+  "description": "Podchodzi do NPC, klika go, czeka na start rundy i jezdzi lodka po lodowej trasie.",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["pl.iceboatbot.IceBoatBotClient"]
+  },
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "~1.21.4",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
