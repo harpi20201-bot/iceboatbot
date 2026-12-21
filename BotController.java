@@ -23,7 +23,6 @@ public class BotController {
     private static volatile boolean startRequested = false;
     private static int walkTicks = 0;
     private static int cooldown = 0;
-    private static float prevBoatYaw = Float.NaN;
 
     // ---------- sterowanie z zewnatrz ----------
     public static void toggle() {
@@ -51,16 +50,11 @@ public class BotController {
     public static void forceStart() {
         MinecraftClient mc = MinecraftClient.getInstance();
         if (mc.player != null && mc.player.getVehicle() instanceof AbstractBoatEntity) {
-            beginDriving();
+            state = State.DRIVING;
+            msg("Jade!");
         } else {
             msg("Nie siedzisz w lodce.");
         }
-    }
-
-    private static void beginDriving() {
-        prevBoatYaw = Float.NaN;
-        state = State.DRIVING;
-        msg("Jade!");
     }
 
     /** Wywolywane dla kazdej wiadomosci z czatu / actionbara. */
@@ -113,7 +107,8 @@ public class BotController {
                 boolean go = cfg.startTrigger == null || cfg.startTrigger.isBlank() ? inBoat : startRequested;
                 if (go && inBoat) {
                     startRequested = false;
-                    beginDriving();
+                    state = State.DRIVING;
+                    msg("Start! Jade.");
                 }
             }
 
@@ -181,93 +176,36 @@ public class BotController {
     }
 
     // ---------- jazda po lodzie ----------
-    /*
-     * Dlaczego stary kod sie krecil: na lodzie lodka prawie nie traci predkosci obrotu,
-     * a kazde wcisniecie A/D dodaje do niej +-1 stopien na tick. Sterowanie "wcisnij do skutku"
-     * nakrecalo obrot i lodka wirowala. Teraz regulujemy PREDKOSC OBROTU (hamujemy A/D w druga strone),
-     * patrzymy dalej do przodu (zaleznie od predkosci) i skanujemy az +-90 stopni, wiec
-     * ostre zakrety (90 st.) tez sa widoczne. Klawisza S nie uzywamy nigdy.
-     */
     private static void drive(MinecraftClient mc, AbstractBoatEntity boat) {
-        BotConfig cfg = BotConfig.INSTANCE;
-        World w = mc.world;
-        float yaw = boat.getYaw();
-
-        // aktualna predkosc obrotu (stopnie / tick)
-        float rate = Float.isNaN(prevBoatYaw) ? 0f : MathHelper.wrapDegrees(yaw - prevBoatYaw);
-        prevBoatYaw = yaw;
-
-        Vec3d vel = boat.getVelocity();
-        double speed = Math.hypot(vel.x, vel.z); // bloki / tick
-        int look = (int) MathHelper.clamp(8 + speed * 25, 10, 40);
-
-        // cel jazdy (meta)
-        boolean hasTarget = cfg.hasTarget;
-        float bearing = 0f;
-        if (hasTarget) {
-            double dx = cfg.tgtX - boat.getX();
-            double dz = cfg.tgtZ - boat.getZ();
-            if (Math.hypot(dx, dz) < 6) { // dojechane
-                releaseKeys(mc);
-                return;
-            }
-            bearing = (float) Math.toDegrees(Math.atan2(-dx, dz));
-        }
-
-        // wybor kierunku: najdluzszy wolny odcinek lodu, z preferencja kierunku do celu
-        int bestA = 0;
+        float boatYaw = boat.getYaw();
+        int bestAngle = 0;
         double bestScore = -1e9;
-        for (int a = -90; a <= 90; a += 10) {
-            double rad = Math.toRadians(yaw + a);
-            double fx = -Math.sin(rad), fz = Math.cos(rad);
-            int run = rayRun(w, boat.getX(), boat.getY(), boat.getZ(), fx, fz, look);
 
-            double score = run;
-            if (hasTarget) {
-                float diff = Math.abs(MathHelper.wrapDegrees(bearing - (yaw + a)));
-                score -= diff * 0.12;
-            } else {
-                score -= Math.abs(a) * 0.05;
+        for (int a = -50; a <= 50; a += 10) {
+            double rad = Math.toRadians(boatYaw + a);
+            double fx = -Math.sin(rad), fz = Math.cos(rad);
+            int run = 0;
+            double side = 0;
+            for (int d = 2; d <= 14; d++) {
+                double x = boat.getX() + fx * d;
+                double z = boat.getZ() + fz * d;
+                if (!iceAt(mc.world, x, boat.getY(), z)) break;
+                run++;
+                if (d <= 8) { // bonus za jazde srodkiem toru
+                    if (iceAt(mc.world, x - fz * 1.5, boat.getY(), z + fx * 1.5)) side += 0.5;
+                    if (iceAt(mc.world, x + fz * 1.5, boat.getY(), z - fx * 1.5)) side += 0.5;
+                }
             }
-            if (run < 4) score -= 20; // nie pchaj sie w sciane
+            double score = run * 3 + side - Math.abs(a) * 0.1;
             if (score > bestScore) {
                 bestScore = score;
-                bestA = a;
+                bestAngle = a;
             }
         }
 
-        // regulator predkosci obrotu: A/D tylko tyle, ile trzeba, i hamowanie obrotu
-        float maxRate = 5f;
-        float desired = MathHelper.clamp(bestA * 0.22f, -maxRate, maxRate);
-        boolean right = rate < desired - 0.6f;
-        boolean left = rate > desired + 0.6f;
-
         mc.options.forwardKey.setPressed(true);
-        mc.options.backKey.setPressed(false);
-        mc.options.rightKey.setPressed(right);
-        mc.options.leftKey.setPressed(left);
-    }
-
-    /** Ile blokow toru (lod + brak przeszkod) jest w linii prostej od lodki. */
-    private static int rayRun(World w, double x0, double y, double z0, double fx, double fz, int max) {
-        int run = 0;
-        for (int d = 2; d <= max; d++) {
-            if (!isTrack(w, x0 + fx * d, y, z0 + fz * d, fx, fz)) break;
-            run = d;
-        }
-        return run;
-    }
-
-    private static boolean passable(World w, double x, double y, double z) {
-        BlockPos p = BlockPos.ofFloored(x, y + 0.3, z);
-        return w.getBlockState(p).getCollisionShape(w, p).isEmpty();
-    }
-
-    private static boolean isTrack(World w, double x, double y, double z, double fx, double fz) {
-        if (!passable(w, x, y, z)) return false;
-        if (!passable(w, x - fz * 0.8, y, z + fx * 0.8)) return false; // bandy po bokach
-        if (!passable(w, x + fz * 0.8, y, z - fx * 0.8)) return false;
-        return iceAt(w, x, y, z);
+        mc.options.rightKey.setPressed(bestAngle > 5);
+        mc.options.leftKey.setPressed(bestAngle < -5);
     }
 
     private static boolean iceAt(World w, double x, double y, double z) {
@@ -283,7 +221,6 @@ public class BotController {
     // ---------- pomocnicze ----------
     private static void releaseKeys(MinecraftClient mc) {
         mc.options.forwardKey.setPressed(false);
-        mc.options.backKey.setPressed(false);
         mc.options.leftKey.setPressed(false);
         mc.options.rightKey.setPressed(false);
         mc.options.sprintKey.setPressed(false);
