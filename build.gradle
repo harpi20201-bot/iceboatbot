@@ -19,8 +19,28 @@ dependencies {
     modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
 }
 
+// Pliki leza luzem w glownym folderze, wiec bierzemy je stad
+sourceSets {
+    main {
+        java {
+            srcDirs = ['.']
+            include '*.java'
+        }
+        resources {
+            srcDirs = []
+        }
+    }
+}
+
 processResources {
     inputs.property "version", project.version
+    from('.') {
+        include 'fabric.mod.json'
+    }
+    from('.') {
+        include 'en_us.json'
+        into 'assets/iceboatbot/lang'
+    }
     filesMatching("fabric.mod.json") {
         expand "version": inputs.properties.version
     }
